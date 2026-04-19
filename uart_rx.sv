@@ -10,7 +10,6 @@ module uart_rx (
 parameter SRC_FREQ = 76800;
 parameter BAUDRATE = 9600;
 
-// STATES: State of the state machine
 localparam DATA_BITS = 8;
 localparam 
     INIT = 0, 
@@ -18,11 +17,65 @@ localparam
     RX_DATA = 2,
     STOP = 3;
 
-// CLOCK MULTIPLIER: Instantiate the clock multiplier
+wire out_clk;
 
-// CROSS CLOCK DOMAIN: The rx_ready flag should only be set 1 one for one source 
-// clock cycle. Use the cross clock domain technique discussed in class to handle this.
+clock_mul #(
+    .SRC_FREQ(SRC_FREQ),
+    .OUT_FREQ(BAUDRATE)
+) clock_mul_inst (
+    .src_clk(clk),
+    .out_clk(out_clk)
+);
 
-// STATE MACHINE: Use the UART clock to drive that state machine that receves a byte from the rx signal
+reg done_uart_clk;
+reg done_sys_clk_1, done_sys_clk_2;
+
+// CROSS CLOCK DOMAIN: runs on system clock
+always_ff @(posedge clk) begin
+    done_sys_clk_1 <= done_uart_clk;
+    done_sys_clk_2 <= done_sys_clk_1;
+    rx_ready <= done_sys_clk_1 && ~done_sys_clk_2;
+end
+
+// STATE MACHINE: runs on UART clock
+integer state = INIT;
+integer bit_count = 0;
+
+always_ff @(posedge out_clk) begin
+    case (state)
+        INIT: begin
+            done_uart_clk <= 1'b0;
+            bit_count <= 0;
+            state <= IDLE;
+        end
+
+        IDLE: begin
+            done_uart_clk <= 1'b0;
+            if (!rx) begin
+                state <= RX_DATA;
+            end
+        end
+
+        RX_DATA: begin
+            if (bit_count < DATA_BITS) begin
+                rx_data[bit_count] <= rx;
+                bit_count <= bit_count + 1;
+                state <= RX_DATA;
+            end else begin
+                bit_count <= 0;
+                state <= STOP;
+            end
+        end
+
+        STOP: begin
+            if (rx) begin
+                done_uart_clk <= 1'b1;
+            end
+            state <= IDLE;
+        end
+
+        default: state <= INIT;
+    endcase
+end
 
 endmodule
